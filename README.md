@@ -1,5 +1,10 @@
 # SignalLedger
 
+[![Architecture & Case Study](https://img.shields.io/badge/Case%20Study-sourald.com-0ea5e9?style=flat-square)](https://sourald.com/demos/) [![Interactive Demos](https://img.shields.io/badge/Live%20Demos-sourald.com%2Fdemos-6366f1?style=flat-square)](https://sourald.com/demos/)
+
+![SignalLedger verified terminal benchmark](assets/demo-terminal.svg)
+
+
 SignalLedger collects SaaS audit telemetry into OCSF events, runs detections over date-partitioned Parquet, gates narrowly scoped connector mutations, and signs evidence windows for offline verification.
 
 ## Build and test
