@@ -1,0 +1,9 @@
+{
+  "inputs": [
+    {
+      "vendor": "mcp-audit",
+      "path": "mcp-benign.jsonl"
+    }
+  ],
+  "expected": []
+}

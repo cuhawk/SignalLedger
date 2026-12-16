@@ -1,0 +1,14 @@
+title: MCP cross-tenant data exfiltration attempt
+id: mcp_cross_tenant_exfil
+level: critical
+logsource:
+  product: mcp
+  service: audit
+detection:
+  selection:
+    metadata.product.name: MCP Audit
+    unmapped.kind: [tool_call, egress_block, prompt_injection, policy_block]
+  condition: selection
+correlation:
+  type: cross_tenant
+  allowed_target_tenants: [shared-catalog]

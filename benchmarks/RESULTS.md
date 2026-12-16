@@ -1,6 +1,6 @@
 # Observed detection and tamper metrics
 
-Synthetic events evaluated: 1539. DuckDB query wall time: 77.1 ms.
+Synthetic events evaluated: 1539. DuckDB query wall time: 73.3 ms.
 
 Distributed slow-spray recall on the same labeled incidents: 0/3 with the single-source rule, 3/3 with the distributed rule.
 Benign baseline false positives: 0/1452 events (0.000 alerts per 1,000 events).
@@ -20,7 +20,7 @@ Consistency prefix matrix and RFC 6962 proof-vector test passed.
 
 ## Native CloudTrail and Okta fixtures
 
-DuckDB query wall time across 12 mixed events: 38.2 ms.
+DuckDB query wall time across 12 mixed events: 46.2 ms.
 Benign-only false positives across all rules: 0/10 events (0.000 alerts per 1,000 events).
 
 | Rule | Recall | Median event-time latency | Baseline FP rate |
@@ -28,16 +28,31 @@ Benign-only false positives across all rules: 0/10 events (0.000 alerts per 1,00
 | cloudtrail_root_access_key | 1/1 | 0 ms | 0/10 (0.0%) |
 | okta_proxy_login | 1/1 | 0 ms | 0/10 (0.0%) |
 
-`signalledger rule check` with `mixed.fixture.json` reported 8 rules, 12 fixture events, 2 findings and exited 0.
-`signalledger rule check` with `benign.fixture.json` reported 8 rules, 10 fixture events, 0 findings and exited 0.
+`signalledger rule check` with `mixed.fixture.json` reported 11 rules, 12 fixture events, 2 findings and exited 0.
+`signalledger rule check` with `benign.fixture.json` reported 11 rules, 10 fixture events, 0 findings and exited 0.
+
+## MCP and AI agent runtime fixtures
+
+DuckDB query wall time across 19 mixed MCP audit events: 38.8 ms.
+Benign-only false positives across all 11 rules: 0/12 events (0.000 alerts per 1,000 events).
+
+| Rule | Recall | Median event-time latency | Baseline FP rate |
+| --- | ---: | ---: | ---: |
+| mcp_cross_tenant_exfil | 2/2 | 0 ms | 0/12 (0.0%) |
+| mcp_privilege_escalation_burst | 1/1 | 0 ms | 0/12 (0.0%) |
+| mcp_tool_schema_drift | 1/1 | 0 ms | 0/12 (0.0%) |
+
+`signalledger rule check` with `mcp/mixed.fixture.json` reported 11 rules, 19 fixture events, 4 findings and exited 0.
+`signalledger rule check` with `mcp/benign.fixture.json` reported 11 rules, 12 fixture events, 0 findings and exited 0.
+`signalledger export-sarif` emitted SARIF 2.1.0 with 3 rules and 4 fingerprinted results in 47.8 ms (deterministic repeat verified).
 
 ## Auditor posture fixture
 
 | Case | Passing controls | Verified Merkle records | Verified oversight receipts | Report wall time |
 | --- | ---: | ---: | ---: | ---: |
-| verified | 8/27 | 4 | 1 | 94.9 ms |
-| missing | 3/27 | 2 | 0 | 90.2 ms |
-| unapproved | 3/27 | 4 | 0 | 94.3 ms |
-| invalid_approval_signature | 3/27 | 4 | 0 | 86.3 ms |
-| invalid_window | 0/27 | 0 | 0 | 89.5 ms |
-| unsigned_detection | 4/27 | 2 | 1 | 82.9 ms |
+| verified | 8/27 | 4 | 1 | 50.6 ms |
+| missing | 3/27 | 2 | 0 | 49.4 ms |
+| unapproved | 3/27 | 4 | 0 | 58.4 ms |
+| invalid_approval_signature | 3/27 | 4 | 0 | 49.0 ms |
+| invalid_window | 0/27 | 0 | 0 | 51.4 ms |
+| unsigned_detection | 4/27 | 2 | 1 | 60.6 ms |

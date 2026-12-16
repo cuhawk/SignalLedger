@@ -61,7 +61,7 @@ def native_metrics(base, cli):
     for rule in sorted({row[0] for row in expected}):
         labels = {tuple(row) for row in expected if row[0] == rule}
         hits = set(findings) & labels
-        delay = f"{median(ts - times[event] for _, event, ts in hits)} ms" if hits else "—"
+        delay = f"{median(ts - times[event] for _, event, ts in hits):.0f} ms" if hits else "—"
         false_positives = len({event for label, event, _ in benign_alerts if label == rule})
         rows.append(f"| {rule} | {len(hits)}/{len(labels)} | {delay} | "
                     f"{false_positives}/{len(baseline)} ({false_positives / len(baseline):.1%}) |")
@@ -75,6 +75,69 @@ def native_metrics(base, cli):
             )
             rows.append(f"`signalledger rule check` with `{fixture.name}` reported "
                         f"{result.stdout.strip().removeprefix('PASS: ')} and exited 0.")
+    return rows
+
+
+def mcp_metrics(base, cli):
+    fixtures = ROOT / "analytics" / "testdata" / "mcp"
+    mixed = fixtures / "mixed.fixture.json"
+    benign = fixtures / "benign.fixture.json"
+    events, expected = read_fixture(mixed)
+    baseline, _ = read_fixture(benign)
+    parquet = export_parquet(events, base / "mcp")
+    rules = compile_rules(parquet)
+    start = perf_counter()
+    findings = evaluate(rules)
+    elapsed = (perf_counter() - start) * 1000
+    benign_alerts = evaluate(compile_rules(export_parquet(baseline, base / "mcp-benign")))
+    times = {event["metadata"]["uid"]: event["time"] for event in events}
+    rows = [
+        "", "## MCP and AI agent runtime fixtures", "",
+        f"DuckDB query wall time across {len(events)} mixed MCP audit events: {elapsed:.1f} ms.",
+        f"Benign-only false positives across all {len(rules)} rules: {len(benign_alerts)}/{len(baseline)} events "
+        f"({1000 * len(benign_alerts) / len(baseline):.3f} alerts per 1,000 events).", "",
+        "| Rule | Recall | Median event-time latency | Baseline FP rate |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for rule in sorted({row[0] for row in expected}):
+        labels = {tuple(row) for row in expected if row[0] == rule}
+        hits = set(findings) & labels
+        delay = f"{median(ts - times[event] for _, event, ts in hits):.0f} ms" if hits else "—"
+        false_positives = len({event for label, event, _ in benign_alerts if label == rule})
+        rows.append(f"| {rule} | {len(hits)}/{len(labels)} | {delay} | "
+                    f"{false_positives}/{len(baseline)} ({false_positives / len(baseline):.1%}) |")
+    if cli is not None:
+        rows.append("")
+        for fixture in (mixed, benign):
+            result = subprocess.run(
+                [str(cli.resolve()), "rule", "check", "--fixture", str(fixture)],
+                cwd=ROOT, env=dict(os.environ, SIGNALLEDGER_PYTHON=sys.executable),
+                check=True, capture_output=True, text=True,
+            )
+            rows.append(f"`signalledger rule check` with `mcp/{fixture.name}` reported "
+                        f"{result.stdout.strip().removeprefix('PASS: ')} and exited 0.")
+        queries_path = base / "mcp-queries.json"
+        queries_path.write_text(json.dumps(rules))
+        sarif_start = perf_counter()
+        sarif_run = subprocess.run(
+            [str(cli.resolve()), "export-sarif", "--queries", str(queries_path),
+             "--artifact-uri", "analytics/testdata/mcp/mcp-positive.jsonl"],
+            cwd=ROOT, check=True, capture_output=True, text=True,
+        )
+        sarif_ms = (perf_counter() - sarif_start) * 1000
+        sarif_doc = json.loads(sarif_run.stdout)
+        sarif_repeat = subprocess.run(
+            [str(cli.resolve()), "export-sarif", "--queries", str(queries_path),
+             "--artifact-uri", "analytics/testdata/mcp/mcp-positive.jsonl"],
+            cwd=ROOT, check=True, capture_output=True, text=True,
+        )
+        assert sarif_repeat.stdout == sarif_run.stdout
+        run0 = sarif_doc["runs"][0]
+        rows.append(
+            f"`signalledger export-sarif` emitted SARIF {sarif_doc['version']} with "
+            f"{len(run0['tool']['driver']['rules'])} rules and {len(run0['results'])} fingerprinted "
+            f"results in {sarif_ms:.1f} ms (deterministic repeat verified)."
+        )
     return rows
 
 
@@ -112,6 +175,7 @@ def render(report, cli=None):
             ("base-", "vpn-", "readonly-", "sender-"))]
         benign_alerts = evaluate(compile_rules(export_parquet(baseline, base / "benign")))
         native = native_metrics(base, cli)
+        mcp = mcp_metrics(base, cli)
         posture = compliance_metrics(base / "compliance", cli)
     slow = [i for i in incidents if i.rule == SLOW_RULE]
     legacy_hits = len({event for rule, event, _ in legacy if rule == "password_spray"}
@@ -144,7 +208,7 @@ def render(report, cli=None):
         f"{len(CONSISTENCY_REQUIRED & passed)}/{len(CONSISTENCY_REQUIRED)}.",
         "Consistency prefix matrix and RFC 6962 proof-vector test passed.",
     ])
-    return "\n".join([*lines, *native, *posture, ""])
+    return "\n".join([*lines, *native, *mcp, *posture, ""])
 
 
 if __name__ == "__main__":

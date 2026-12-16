@@ -1,0 +1,17 @@
+title: MCP unauthorized high-privilege tool escalation burst
+id: mcp_privilege_escalation_burst
+level: high
+logsource:
+  product: mcp
+  service: audit
+detection:
+  selection:
+    metadata.product.name: MCP Audit
+    unmapped.kind: [policy_block, scope_escalation, sandbox_denial]
+    unmapped.privilege_level: [high, admin]
+    outcome: failure
+  condition: selection
+correlation:
+  type: agent_burst
+  window_ms: 600000
+  min_events: 3

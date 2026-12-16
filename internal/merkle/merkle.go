@@ -20,10 +20,9 @@ var ErrEmpty = errors.New("FAIL_EMPTY_WINDOW")
 type Hash [32]byte
 
 type Record struct {
-	Time time.Time `json:"time"
- "unicode/utf8"`
-	Kind string `json:"kind"`
-	Data any    `json:"data"`
+	Time time.Time `json:"time"`
+	Kind string    `json:"kind"`
+	Data any       `json:"data"`
 }
 
 type Statement struct {

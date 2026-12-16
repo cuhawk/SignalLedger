@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"os"
+	"path/filepath"
 	"time"
 
 	_ "github.com/duckdb/duckdb-go/v2"
@@ -15,42 +16,61 @@ import (
 	"github.com/cuhawk/SignalLedger/internal/detect"
 	"github.com/cuhawk/SignalLedger/internal/ingest"
 	"github.com/cuhawk/SignalLedger/internal/merkle"
+	"github.com/cuhawk/SignalLedger/internal/sarif"
 )
 
 func ingestCommand(args []string) error {
 	f := flag.NewFlagSet("ingest", flag.ContinueOnError)
-	vendor := f.String("vendor", "", "entra-signin, entra-audit, workspace, calendar or notion")
+	vendor := f.String("vendor", "", "entra-signin, entra-audit, workspace, calendar, notion or mcp-audit")
 	endpoint := f.String("url", "", "trusted vendor audit endpoint")
+	file := f.String("file", "", "local JSONL audit file (for mcp-audit)")
 	dir := f.String("journal", "", "tenant/feed journal directory")
 	since := f.String("since", "", "initial RFC3339 timestamp")
 	pages := f.Int("pages", 50, "maximum pages per poll")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	if *vendor == "" || *endpoint == "" || *dir == "" || *since == "" || f.NArg() != 0 {
-		return errors.New("provide vendor, url, journal and since")
+	if *vendor == "" || (*endpoint == "") == (*file == "") || *dir == "" || *since == "" || f.NArg() != 0 {
+		return errors.New("provide vendor, journal, since and exactly one of url or file")
 	}
 	initial, err := time.Parse(time.RFC3339Nano, *since)
 	if err != nil {
 		return err
 	}
-	feed := ingest.Feed{Vendor: ingest.Vendor(*vendor), URL: *endpoint, HTTP: ingest.HTTP{Token: os.Getenv("SIGNALLEDGER_AUDIT_TOKEN")}}
-	return ingest.Poll(context.Background(), *dir, feed, initial, *pages)
+	var connector ingest.Connector
+	if *file != "" {
+		connector = ingest.JSONLFeed{Vendor: ingest.Vendor(*vendor), Path: *file}
+	} else {
+		connector = ingest.Feed{Vendor: ingest.Vendor(*vendor), URL: *endpoint, HTTP: ingest.HTTP{Token: os.Getenv("SIGNALLEDGER_AUDIT_TOKEN")}}
+	}
+	return ingest.Poll(context.Background(), *dir, connector, initial, *pages)
 }
 
 func detectCommand(args []string) error {
 	f := flag.NewFlagSet("detect", flag.ContinueOnError)
 	bundle := f.String("queries", "", "trusted compiled SQL bundle")
 	evidence := f.Bool("evidence", false, "emit detection records for collect")
+	format := f.String("format", "json", "json or sarif")
+	artifactURI := f.String("artifact-uri", "", "relative artifact URI for SARIF output")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	if *bundle == "" || f.NArg() != 0 {
-		return errors.New("provide queries")
+	if *bundle == "" || f.NArg() != 0 || (*format != "json" && *format != "sarif") {
+		return errors.New("provide queries with format json or sarif")
+	}
+	if *evidence && *format == "sarif" {
+		return errors.New("--evidence cannot be combined with --format sarif")
 	}
 	findings, err := runDetections(context.Background(), *bundle)
 	if err != nil {
 		return err
+	}
+	if *format == "sarif" {
+		uri := *artifactURI
+		if uri == "" {
+			uri = filepath.Base(*bundle)
+		}
+		return sarif.FromDetections(findings, uri).WriteJSON(os.Stdout)
 	}
 	encoder := json.NewEncoder(os.Stdout)
 	if *evidence {

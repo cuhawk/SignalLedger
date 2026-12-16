@@ -18,8 +18,9 @@ const (
 )
 
 var accessRules = []string{
-	"cloudtrail_root_access_key", "distributed_password_spray", "impossible_travel", "mfa_fatigue",
-	"okta_proxy_login", "password_spray", "scope_escalation", "token_replay",
+	"cloudtrail_root_access_key", "distributed_password_spray", "impossible_travel",
+	"mcp_cross_tenant_exfil", "mcp_privilege_escalation_burst", "mcp_tool_schema_drift",
+	"mfa_fatigue", "okta_proxy_login", "password_spray", "scope_escalation", "token_replay",
 }
 
 var controls = []control{
@@ -31,7 +32,7 @@ var controls = []control{
 	{framework: eu, id: "Article 14", title: "Human oversight", approval: true},
 	{framework: eu, id: "Article 15", title: "Accuracy, robustness and cybersecurity", rules: accessRules},
 	{framework: llm, id: "LLM01", title: "Prompt Injection"},
-	{framework: llm, id: "LLM02", title: "Sensitive Information Disclosure"},
+	{framework: llm, id: "LLM02", title: "Sensitive Information Disclosure", rules: []string{"mcp_cross_tenant_exfil"}},
 	{framework: llm, id: "LLM03", title: "Supply Chain"},
 	{framework: llm, id: "LLM04", title: "Data and Model Poisoning"},
 	{framework: llm, id: "LLM05", title: "Improper Output Handling"},
@@ -43,7 +44,7 @@ var controls = []control{
 	{framework: agent, id: "ASI01", title: "Agent Goal Hijack"},
 	{framework: agent, id: "ASI02", title: "Tool Misuse and Exploitation", approval: true},
 	{framework: agent, id: "ASI03", title: "Identity and Privilege Abuse", rules: accessRules, approval: true},
-	{framework: agent, id: "ASI04", title: "Agentic Supply Chain Vulnerabilities"},
+	{framework: agent, id: "ASI04", title: "Agentic Supply Chain Vulnerabilities", rules: []string{"mcp_tool_schema_drift"}},
 	{framework: agent, id: "ASI05", title: "Unexpected Code Execution"},
 	{framework: agent, id: "ASI06", title: "Memory and Context Poisoning"},
 	{framework: agent, id: "ASI07", title: "Insecure Inter-Agent Communication"},

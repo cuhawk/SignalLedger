@@ -1,0 +1,14 @@
+title: MCP tool schema hash drift (rug-pull / tool poisoning)
+id: mcp_tool_schema_drift
+level: critical
+logsource:
+  product: mcp
+  service: audit
+detection:
+  selection:
+    metadata.product.name: MCP Audit
+    unmapped.kind: [tool_register, tool_call]
+  condition: selection
+correlation:
+  type: schema_drift
+  window_ms: 3600000

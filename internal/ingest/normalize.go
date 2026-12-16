@@ -3,6 +3,7 @@ package ingest
 import (
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"strconv"
 	"strings"
 )
@@ -15,6 +16,8 @@ func normalize(v Vendor, raw json.RawMessage) ([]Event, error) {
 		return google(v, raw)
 	case Notion:
 		return notion(raw)
+	case MCPAudit:
+		return mcpAudit(raw)
 	default:
 		return nil, errors.New("unknown vendor")
 	}
@@ -219,4 +222,119 @@ func notion(raw json.RawMessage) ([]Event, error) {
 		return nil, err
 	}
 	return []Event{event}, nil
+}
+
+var mcpEventClasses = map[string][2]int{
+	"tool_call":        {6003, 1},
+	"tool_register":    {6003, 2},
+	"policy_block":     {3003, 99},
+	"scope_escalation": {3003, 1},
+	"sandbox_denial":   {6003, 99},
+	"egress_block":     {4001, 5},
+	"prompt_injection": {2004, 1},
+}
+
+func mcpAudit(raw json.RawMessage) ([]Event, error) {
+	var x struct {
+		EventID        string `json:"event_id"`
+		Timestamp      string `json:"timestamp"`
+		EventType      string `json:"event_type"`
+		AgentID        string `json:"agent_id"`
+		SessionID      string `json:"session_id"`
+		TenantID       string `json:"tenant_id"`
+		TargetTenantID string `json:"target_tenant_id"`
+		ServerName     string `json:"server_name"`
+		ToolName       string `json:"tool_name"`
+		ToolSchemaHash string `json:"tool_schema_hash"`
+		PrivilegeLevel string `json:"privilege_level"`
+		Outcome        string `json:"outcome"`
+		Scope          string `json:"scope"`
+		DestHost       string `json:"dest_host"`
+		SrcIP          string `json:"src_ip"`
+		Reason         string `json:"reason"`
+	}
+	if err := json.Unmarshal(raw, &x); err != nil {
+		return nil, err
+	}
+	eventType := strings.ToLower(strings.TrimSpace(x.EventType))
+	spec, ok := mcpEventClasses[eventType]
+	if !ok {
+		return nil, errors.New("unsupported mcp-audit event_type")
+	}
+	outcome := normalizeMCPOutcome(x.Outcome, eventType)
+	src := Endpoint{}
+	if addr, err := netip.ParseAddr(strings.TrimSpace(x.SrcIP)); err == nil {
+		src.IP = addr.String()
+	}
+	d := Details{
+		Kind:           eventType,
+		Outcome:        outcome,
+		Scope:          strings.TrimSpace(x.Scope),
+		EventName:      eventType,
+		ServerName:     strings.TrimSpace(x.ServerName),
+		ToolName:       strings.TrimSpace(x.ToolName),
+		ToolSchemaHash: strings.TrimSpace(x.ToolSchemaHash),
+		PrivilegeLevel: strings.ToLower(strings.TrimSpace(x.PrivilegeLevel)),
+		TenantID:       strings.TrimSpace(x.TenantID),
+		TargetTenantID: strings.TrimSpace(x.TargetTenantID),
+		DestHost:       strings.ToLower(strings.TrimSpace(x.DestHost)),
+		Reason:         strings.TrimSpace(x.Reason),
+	}
+	event, err := newEvent(MCPAudit, raw, strings.TrimSpace(x.EventID), strings.TrimSpace(x.AgentID), strings.TrimSpace(x.Timestamp), spec[0], src, d)
+	if err != nil {
+		return nil, err
+	}
+	event.Activity = spec[1]
+	event.Type = spec[0]*100 + spec[1]
+	event.ActivityName = eventType
+	event.Severity = mcpSeverity(eventType, d.PrivilegeLevel, outcome)
+	if sess := strings.TrimSpace(x.SessionID); sess != "" {
+		event.Actor.User.Name = sess
+	}
+	if d.ToolName != "" || d.ServerName != "" {
+		op := d.ToolName
+		if op == "" {
+			op = eventType
+		}
+		api := &API{Operation: op}
+		if d.ServerName != "" {
+			api.Service = &Service{Name: d.ServerName}
+		}
+		event.API = api
+	}
+	return []Event{event}, nil
+}
+
+func normalizeMCPOutcome(raw, eventType string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "allow", "allowed", "success", "accept":
+		return "success"
+	case "deny", "denied", "block", "blocked", "failure", "rejected":
+		return "failure"
+	case "":
+		switch eventType {
+		case "policy_block", "sandbox_denial", "egress_block", "prompt_injection":
+			return "failure"
+		default:
+			return "unknown"
+		}
+	default:
+		return "unknown"
+	}
+}
+
+func mcpSeverity(eventType, privilege, outcome string) int {
+	switch eventType {
+	case "prompt_injection", "egress_block":
+		return 4
+	case "sandbox_denial", "scope_escalation":
+		if outcome == "failure" || privilege == "high" || privilege == "admin" {
+			return 4
+		}
+		return 3
+	case "policy_block":
+		return 3
+	default:
+		return 1
+	}
 }

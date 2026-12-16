@@ -22,7 +22,15 @@ type Actor struct {
 	User User `json:"user"`
 }
 type User struct {
-	UID string `json:"uid"`
+	UID  string `json:"uid"`
+	Name string `json:"name,omitempty"`
+}
+type Service struct {
+	Name string `json:"name"`
+}
+type API struct {
+	Operation string   `json:"operation"`
+	Service   *Service `json:"service,omitempty"`
 }
 type Product struct {
 	Name   string `json:"name"`
@@ -42,24 +50,35 @@ type Endpoint struct {
 	Longitude *float64 `json:"longitude,omitempty"`
 }
 type Event struct {
-	Time        int64    `json:"time"`
-	Class       int      `json:"class_uid"`
-	Category    int      `json:"category_uid"`
-	Activity    int      `json:"activity_id"`
-	Type        int      `json:"type_uid"`
-	Severity    int      `json:"severity_id"`
-	Status      int      `json:"status_id"`
-	Actor       Actor    `json:"actor"`
-	Metadata    Metadata `json:"metadata"`
-	Source      Endpoint `json:"src_endpoint"`
-	Details     Details  `json:"unmapped"`
-	PayloadHash string   `json:"payload_sha256"`
+	Time         int64    `json:"time"`
+	Class        int      `json:"class_uid"`
+	Category     int      `json:"category_uid"`
+	Activity     int      `json:"activity_id"`
+	Type         int      `json:"type_uid"`
+	Severity     int      `json:"severity_id"`
+	Status       int      `json:"status_id"`
+	ActivityName string   `json:"activity_name,omitempty"`
+	Actor        Actor    `json:"actor"`
+	API          *API     `json:"api,omitempty"`
+	Metadata     Metadata `json:"metadata"`
+	Source       Endpoint `json:"src_endpoint"`
+	Details      Details  `json:"unmapped"`
+	PayloadHash  string   `json:"payload_sha256"`
 }
 type Details struct {
-	Kind    string `json:"kind"`
-	Outcome string `json:"outcome,omitempty"`
-	Scope   string `json:"scope,omitempty"`
-	Token   string `json:"token,omitempty"`
+	Kind           string `json:"kind"`
+	Outcome        string `json:"outcome,omitempty"`
+	Scope          string `json:"scope,omitempty"`
+	Token          string `json:"token,omitempty"`
+	EventName      string `json:"event_name,omitempty"`
+	ServerName     string `json:"server_name,omitempty"`
+	ToolName       string `json:"tool_name,omitempty"`
+	ToolSchemaHash string `json:"tool_schema_hash,omitempty"`
+	PrivilegeLevel string `json:"privilege_level,omitempty"`
+	TenantID       string `json:"tenant_id,omitempty"`
+	TargetTenantID string `json:"target_tenant_id,omitempty"`
+	DestHost       string `json:"dest_host,omitempty"`
+	Reason         string `json:"reason,omitempty"`
 }
 type Page struct {
 	Events   []Event
@@ -158,6 +177,7 @@ const (
 	Workspace   Vendor = "workspace"
 	Calendar    Vendor = "calendar"
 	Notion      Vendor = "notion"
+	MCPAudit    Vendor = "mcp-audit"
 )
 
 type Feed struct {
@@ -213,7 +233,7 @@ func (f Feed) Fetch(ctx context.Context, since time.Time, cursor string) (Page, 
 			q.Set("pageToken", cursor)
 		}
 		u.RawQuery = q.Encode()
-	case Notion:
+	case Notion, MCPAudit:
 		if !since.IsZero() {
 			q.Set("start_time", since.Format(time.RFC3339Nano))
 		}
@@ -235,13 +255,13 @@ func (f Feed) Fetch(ctx context.Context, since time.Time, cursor string) (Page, 
 		if response.Value == nil {
 			return Page{}, errors.New("missing Microsoft Graph value array")
 		}
-	case Notion:
+	case Notion, MCPAudit:
 		raw, next = response.Results, response.NextCursor
 		if raw == nil {
-			return Page{}, errors.New("missing Notion results array")
+			return Page{}, fmt.Errorf("missing %s results array", f.Vendor)
 		}
 		if response.HasMore && next == "" {
-			return Page{}, errors.New("missing Notion cursor")
+			return Page{}, fmt.Errorf("missing %s cursor", f.Vendor)
 		}
 	}
 	if next != "" && next == cursor {
@@ -273,9 +293,9 @@ func newEvent(v Vendor, raw json.RawMessage, id, actor, when string, class int, 
 		tokenHash := sha256.Sum256([]byte(details.Token))
 		details.Token = hex.EncodeToString(tokenHash[:])
 	}
-	category := 3
-	if class == 6003 {
-		category = 6
+	category := class / 1000
+	if category == 0 {
+		category = 3
 	}
 	activity := 0
 	if class == 3002 {
@@ -289,12 +309,19 @@ func newEvent(v Vendor, raw json.RawMessage, id, actor, when string, class int, 
 		status = 2
 	}
 	vendor := "Google"
+	product := string(v)
+	version := "1.4.0"
 	if v == EntraSignIn || v == EntraAudit {
 		vendor = "Microsoft"
 	}
 	if v == Notion {
 		vendor = "Notion"
 	}
+	if v == MCPAudit {
+		vendor = "MCP Runtime"
+		product = "MCP Audit"
+		version = "1.1.0"
+	}
 	return Event{Time: t.UnixMilli(), Class: class, Category: category, Activity: activity, Type: class*100 + activity, Severity: 1, Status: status,
-		Actor: Actor{User: User{UID: actor}}, Metadata: Metadata{Version: "1.4.0", UID: id, Product: Product{Name: string(v), Vendor: vendor}}, Source: source, Details: details, PayloadHash: hex.EncodeToString(hash[:])}, nil
+		Actor: Actor{User: User{UID: actor}}, Metadata: Metadata{Version: version, UID: id, Product: Product{Name: product, Vendor: vendor}}, Source: source, Details: details, PayloadHash: hex.EncodeToString(hash[:])}, nil
 }

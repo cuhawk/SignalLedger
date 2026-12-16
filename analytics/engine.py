@@ -17,6 +17,14 @@ FIELDS = {
     "metadata.product.name": "product_name",
     "unmapped.event_name": "event_name", "unmapped.identity_type": "identity_type",
     "unmapped.is_proxy": "is_proxy",
+    "unmapped.server_name": "server_name",
+    "unmapped.tool_name": "tool_name",
+    "unmapped.tool_schema_hash": "tool_schema_hash",
+    "unmapped.privilege_level": "privilege_level",
+    "unmapped.tenant_id": "tenant_id",
+    "unmapped.target_tenant_id": "target_tenant_id",
+    "unmapped.dest_host": "dest_host",
+    "unmapped.reason": "reason",
     "scope": "scope", "asn": "asn", "device": "device",
 }
 DEFAULT_DEDUP_MINUTES = 5
@@ -86,6 +94,14 @@ WITH raw AS (
            json_extract_string(original, '$.unmapped.event_name') AS event_name,
            json_extract_string(original, '$.unmapped.identity_type') AS identity_type,
            json_extract_string(original, '$.unmapped.is_proxy') AS is_proxy,
+           coalesce(json_extract_string(original, '$.unmapped.server_name'), '') AS server_name,
+           coalesce(json_extract_string(original, '$.unmapped.tool_name'), '') AS tool_name,
+           coalesce(json_extract_string(original, '$.unmapped.tool_schema_hash'), '') AS tool_schema_hash,
+           lower(coalesce(json_extract_string(original, '$.unmapped.privilege_level'), '')) AS privilege_level,
+           coalesce(json_extract_string(original, '$.unmapped.tenant_id'), '') AS tenant_id,
+           coalesce(json_extract_string(original, '$.unmapped.target_tenant_id'), '') AS target_tenant_id,
+           lower(coalesce(json_extract_string(original, '$.unmapped.dest_host'), '')) AS dest_host,
+           coalesce(json_extract_string(original, '$.unmapped.reason'), '') AS reason,
            metadata.uid AS event_id
     FROM read_parquet(?, hive_partitioning=false)
 )
@@ -171,6 +187,41 @@ QUERIES = {
     WHERE a.asn<>b.asn AND a.device<>b.device AND b.time>=a.time-?
       AND (b.time<a.time OR (b.time=a.time AND b.event_id<a.event_id))
     """,
+    "schema_drift": """
+    , hash_history AS (
+      SELECT event_id, time, server_name, tool_name, tool_schema_hash,
+             lag(tool_schema_hash) OVER w AS prev_hash,
+             lag(time) OVER w AS prev_time
+      FROM events
+      WHERE server_name<>'' AND tool_name<>'' AND tool_schema_hash<>''
+      WINDOW w AS (PARTITION BY server_name, tool_name ORDER BY time, event_id)
+    )
+    SELECT event_id, time FROM hash_history
+    WHERE prev_hash IS NOT NULL AND tool_schema_hash<>prev_hash
+      AND time-prev_time BETWEEN 0 AND ?
+    """,
+    "agent_burst": """
+    , settings AS (SELECT ?::BIGINT AS duration, ?::BIGINT AS min_events)
+    , counts AS (
+      SELECT account, event_id, time,
+             count(*) OVER w AS attempts,
+             count(*) OVER prior AS prev_attempts
+      FROM events CROSS JOIN settings
+      WHERE account<>''
+      WINDOW w AS (PARTITION BY account ORDER BY time RANGE BETWEEN duration PRECEDING AND CURRENT ROW),
+             prior AS (PARTITION BY account ORDER BY time RANGE BETWEEN duration PRECEDING AND 1 PRECEDING)
+    )
+    SELECT min(event_id) AS event_id, time
+    FROM counts CROSS JOIN settings
+    WHERE attempts>=min_events AND prev_attempts<min_events
+    GROUP BY account, time
+    """,
+    "cross_tenant": """
+    SELECT event_id, time FROM events
+    WHERE tenant_id<>'' AND target_tenant_id<>''
+      AND tenant_id<>target_tenant_id
+      AND NOT list_contains(?, target_tenant_id)
+    """,
 }
 
 OPTIONS = {
@@ -179,6 +230,9 @@ OPTIONS = {
     "travel": {"trusted_asns": list, "trusted_ips": list, "window_ms": int, "max_kph": int},
     "scope": {"scope_pattern": str},
     "replay": {"window_ms": int},
+    "schema_drift": {"window_ms": int},
+    "agent_burst": {"window_ms": int, "min_events": int},
+    "cross_tenant": {"allowed_target_tenants": list},
 }
 
 
@@ -314,9 +368,9 @@ def export_parquet(events, directory):
             return {"uid": user.get("uid"), "name": user.get("name")}
 
         rows = [(e["time"], {"user": user_fields(e["actor"]["user"])},
-                user_fields(e["user"]) if "user" in e else None,
+                user_fields(e["user"]) if e.get("user") else None,
                 {"operation": e["api"]["operation"], "service": e["api"].get("service")}
-                if "api" in e else None,
+                if e.get("api") else None,
                 *(e.get(key) for key in ("class_uid", "category_uid", "activity_id",
                                         "type_uid", "severity_id", "status_id")),
                 e.get("activity_name"), {
@@ -370,7 +424,7 @@ def main():
     parser.add_argument("path", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--journal", type=Path, action="append", default=[])
-    parser.add_argument("--vendor", choices=["cloudtrail", "okta"])
+    parser.add_argument("--vendor", choices=["cloudtrail", "okta", "mcp-audit"])
     args = parser.parse_args()
     if args.command == "export-native":
         from analytics.native import read_events

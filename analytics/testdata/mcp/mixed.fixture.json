@@ -1,0 +1,34 @@
+{
+  "inputs": [
+    {
+      "vendor": "mcp-audit",
+      "path": "mcp-benign.jsonl"
+    },
+    {
+      "vendor": "mcp-audit",
+      "path": "mcp-positive.jsonl"
+    }
+  ],
+  "expected": [
+    [
+      "mcp_cross_tenant_exfil",
+      "mcp-exfil-01",
+      1754130000000
+    ],
+    [
+      "mcp_cross_tenant_exfil",
+      "mcp-exfil-02",
+      1754130120000
+    ],
+    [
+      "mcp_privilege_escalation_burst",
+      "mcp-burst-03",
+      1754129640000
+    ],
+    [
+      "mcp_tool_schema_drift",
+      "mcp-rugpull-02",
+      1754129100000
+    ]
+  ]
+}
